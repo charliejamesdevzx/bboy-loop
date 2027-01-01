@@ -1,0 +1,118 @@
+setup() {
+  export HOME="$BATS_TEST_TMPDIR/home" L="$BATS_TEST_DIRNAME/../bin/loop"
+  cd "$BATS_TEST_TMPDIR"
+  mkdir home project
+  cd project
+  git init -q -b main
+  git config user.name test
+  git config user.email test@example.org
+  echo initial >file
+  git add file
+  git commit -qm initial
+  Q=$("$L" init)
+}
+@test "approval, literal arguments, verification and no duplicate execution" {
+  id=$("$L" add --check test -f '$(touch bad)' -- touch '$(touch bad)')
+  "$L" start
+  [ ! -f '$(touch bad)' ]
+  "$L" approve "$id"
+  "$L" start
+  [ -f '$(touch bad)' ]
+  [ ! -e bad ]
+  "$L" start
+  "$L" status | grep 'done 1'
+}
+@test "failed check, output omission and retry limit" {
+  id=$("$L" add --approve --retries 1 --check false -- echo secret)
+  run "$L" start
+  [ "$status" = 1 ]
+  "$L" history | grep 'check 1'
+  ! grep secret "$Q/history"
+  "$L" retry "$id"
+  run "$L" start
+  [ "$status" = 1 ]
+  run "$L" retry "$id"
+  [ "$status" = 2 ]
+}
+@test "pause, resume and iteration cap" {
+  "$L" add --approve -- touch a
+  "$L" add --approve -- touch b
+  "$L" pause
+  "$L" start
+  [ ! -f a ]
+  "$L" resume --max 1
+  [ -f a ] && [ ! -f b ]
+  "$L" start
+  [ -f b ]
+}
+@test "timeout kills process group" {
+  "$L" add --approve -- sh -c 'sleep 3;touch late'
+  run "$L" start --timeout 1
+  [ "$status" = 1 ]
+  "$L" history | grep 'run 124'
+  sleep 3
+  [ ! -f late ]
+}
+@test "parallel jobs work in separate copies" {
+  for n in a b; do "$L" add --approve --check test -f "$n" -- touch "$n"; done
+  "$L" start --jobs 2
+  [ ! -f a ] && [ ! -f b ]
+  [ "$("$L" status | grep -c done)" = 2 ]
+}
+@test "stale lock and interrupted checkpoint require explicit recovery" {
+  id=$("$L" add --approve -- touch unsafe)
+  mkdir "$Q/lock"
+  echo 99999999 >"$Q/lock/pid"
+  echo 'running 1' >"$Q/$id/state"
+  run "$L" start
+  [ "$status" = 2 ]
+  "$L" recover --confirm
+  "$L" start
+  "$L" status | grep interrupted
+  [ ! -e unsafe ]
+}
+@test "reject invalid budgets and recursion" {
+  run "$L" start --max 0
+  [ "$status" = 2 ]
+  "$L" add --approve -- "$L" start
+  run "$L" start
+  [ "$status" = 1 ]
+  "$L" history | grep 'run 2'
+}
+@test "real crash fences a still-running child and prevents replay" {
+  id=$("$L" add --approve -- sh -c 'touch started; sleep 2')
+  "$L" inspect "$id" | grep started
+  "$L" start 3>&- >/dev/null 2>&1 &
+  runner=$!
+  for i in {1..100}; do
+    [ ! -e started ] || break
+    sleep 0.05
+  done
+  [ -e started ]
+  run "$L" start
+  [ "$status" = 2 ]
+  kill -KILL "$runner"
+  wait "$runner" || :
+  run "$L" recover --confirm
+  [ "$status" = 2 ]
+  sleep 2.2
+  "$L" recover --confirm
+  "$L" status | grep 'interrupted 1'
+}
+@test "stop records cancellation and missing program returns 127" {
+  "$L" add --approve -- sh -c 'touch started;sleep 10'
+  "$L" start 3>&- >/dev/null 2>&1 &
+  runner=$!
+  for i in {1..100}; do
+    [ ! -e started ] || break
+    sleep 0.05
+  done
+  [ -e started ]
+  "$L" stop
+  wait "$runner" || :
+  "$L" history | grep 'run 130'
+  "$L" add --approve -- no-such-command-bboy
+  run "$L" resume
+  [ "$status" = 1 ]
+  "$L" history | grep 'run 127'
+}

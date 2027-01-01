@@ -1,0 +1,41 @@
+# Architecture and troubleshooting
+
+The physical Git root selects a queue under ~/.bboy/loop. Run loop init to
+print its path. Each sequential task ID has NUL-delimited program and check
+arguments. Bash arrays preserve boundaries without shell parsing. An explicit
+shell interpreter can still execute scripts. Only approve trusted programs.
+Keep HOME and PATH private and stable. Review pending work when replacing
+a checkout at an existing path. Approval follows the task, not a commit.
+
+A directory lock serializes writers. A runner walks one ordered snapshot.
+Atomic renames publish state. Pending becomes ready on approval. Before
+launch, running consumes an attempt. Completion records done or failed.
+Status reports state and attempt count. UTC history records task ID, event
+and number (attempt for transitions, exit status for run/check).
+Start returns 1 for failed attempts, 2 for usage or lock errors, 0 for
+success or no runnable work. Codes 124 and 130 denote deadline and stop
+when accompanied by an exit event with the actual wait status.
+Missing executables return 127. Clone setup failures return 125.
+
+The supervisor polls process groups every 100 ms. Deadlines have one-second
+resolution. Each stage limits per-process CPU seconds to the task timeout,
+disables core dumps and limits individual file size with ulimit -f 65536.
+These are cooperative safeguards. Detached processes, absolute paths,
+external services and shared credentials are outside isolation. Do not run
+daemons. Clones consume space and omit uncommitted files. Use foreground
+programs in disposable accounts for unfamiliar work.
+
+## Recovery
+
+After a signal or crash, inspect loop status and the task's pid and workspace
+files. Check for live children and partial writes. Once the previous runner
+and every child have stopped, use `loop recover --confirm`. Recovery rejects
+live recorded groups, archives a stale lock and marks running tasks interrupted.
+It never guesses whether an external effect completed. If a crash preceded
+the lock PID write, independently verify no owner exists and move the
+incomplete lock aside before recovery. There is no exactly-once guarantee
+for external effects. Inspect the task before explicitly retrying it.
+
+The [Smallest Agent](https://github.com/obra/smallest-agent) experiment
+prompted a design question about what belongs outside a model loop.
+Here approval, scheduling and verification are original Shell code.

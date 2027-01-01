@@ -1,0 +1,279 @@
+#!/bin/bash
+# bboy-loop executable
+set -eu
+umask 077
+export LC_ALL=C
+unset CDPATH
+die() {
+  echo "loop: $*" >&2; exit 2
+}
+cmd=${1:-help}
+case $cmd in
+help | -h | --help)
+  cat <<'HELP'
+loop 0.1.0
+  init | doctor | status | history | help
+  add [--approve] [--retries 0..9] [--check PROGRAM ARG...] -- PROGRAM ARG...
+  inspect ID | approve ID | retry ID | pause | stop | recover --confirm
+  start | resume [--max N] [--timeout SEC] [--budget SEC] [--jobs 1..4]
+HELP
+  exit
+  ;;
+esac
+shift
+[[ -z ${LOOP_ACTIVE:-} ]] || die recursive
+export LOOP_ACTIVE=1
+root=$(git rev-parse --show-toplevel) || die "expected a Git worktree"
+cd "$root"
+key=$(pwd -P | git hash-object --stdin)
+q=${HOME:?}/.bboy/loop/$key
+[[ $q != "$root/"* ]] || die "queue would be inside worktree"
+atomic() {
+  local temp
+  temp=$(mktemp "$q/.write.XXXXXXXX")
+  printf '%s\n' "$2" >"$temp"
+  mv "$temp" "$1"
+}
+event() {
+  printf '%s %s %s %s\n' "$(date -u +%FT%TZ)" "${1##*/}" "$2" "$3" >>"$q/history"
+}
+case $cmd in
+init)
+  mkdir -p "$q"
+  echo "$q"; exit
+  ;;
+doctor)
+  git --version
+  if command -v forge >/dev/null; then echo 'forge available'; fi
+  [[ -d $q && -w $q ]] || die "run loop init or check permissions"
+  [[ ! -d $q/lock ]] || die "locked"
+  echo "queue writable: $q"; exit
+  ;;
+esac
+[[ -d $q ]] || die "run loop init"
+shopt -s nullglob
+case $cmd in
+inspect)
+  [[ ${1:-} =~ ^t[0-9]{8}$ && -d $q/$1 ]] || die "invalid ID"
+  for stage in run check; do
+    [[ -f $q/$1/$stage ]] || continue
+    printf '%s' "$stage"
+    while IFS= read -r -d '' arg; do printf ' %q' "$arg"; done <"$q/$1/$stage"
+    printf '\n'
+  done
+  exit
+  ;;
+
+pause | stop)
+  atomic "$q/control" "$cmd"; exit
+  ;;
+history)
+  if [[ -f $q/history ]]; then cat "$q/history"; fi; exit
+  ;;
+status)
+  if [[ -f $q/control ]]; then cat "$q/control"; fi
+  for t in "$q"/t*; do printf '%s %s\n' "${t##*/}" "$(<"$t/state")"; done
+  exit
+  ;;
+recover)
+  [[ ${1:-} == --confirm ]] || die "confirm all previous processes have exited"
+  for task in "$q"/t*; do
+    if [[ -f $task/pid ]]; then
+      child=$(<"$task/pid")
+      [[ $child =~ ^[1-9][0-9]*$ ]] || die "invalid process record"
+      if kill -0 -- "-$child" 2>/dev/null; then die "job group $child still active"; fi
+    fi
+  done
+  if [[ -d $q/lock ]]; then
+    owner=$(cat "$q/lock/pid" 2>/dev/null || :)
+    [[ $owner =~ ^[1-9][0-9]*$ ]] || die "inspect incomplete lock manually"
+    if kill -0 "$owner" 2>/dev/null; then die "owner alive"; fi
+    mkdir "$q/lock/recover" || die "already recovering"
+    [[ $(cat "$q/lock/pid") == "$owner" ]] || die "owner changed"
+    mv "$q/lock" "$(mktemp -d "$q/.stale.XXXXXXXX")/"
+  fi
+  ;;
+esac
+mkdir "$q/lock" 2>/dev/null || die 'locked, check loop doctor'
+echo $$ >"$q/lock/pid"
+active=()
+terminate() {
+  local pid=$1
+  kill -TERM -- "-$pid" 2>/dev/null || return 0
+  sleep 0.2
+  kill -KILL -- "-$pid" 2>/dev/null || :
+}
+# shellcheck disable=SC2329 # EXIT handler
+cleanup() {
+  trap '' INT TERM HUP
+  for t in ${active[@]+"${active[@]}"}; do
+    if [[ -f $t/pid ]]; then terminate "$(<"$t/pid")"; fi
+  done
+  rm -f "$q/lock/pid"
+  rmdir "$q/lock"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+for t in "$q"/t*; do
+  read -r phase n <"$t/state"
+  if [[ $phase == running ]]; then
+    [[ $cmd == recover ]] || die "inspect interrupted jobs before loop recover --confirm"
+    atomic "$t/state" "interrupted $n"
+    event "$t" interrupted "$n"
+  fi
+done
+case $cmd in
+recover) exit 0 ;;
+add)
+  phase=pending
+  retries=0
+  check=()
+  while (($#)); do
+    case $1 in
+    --approve) phase=ready ;;
+    --retries)
+      [[ ${2:-} =~ ^[0-9]$ ]] || die retries
+      retries=$2; shift
+      ;;
+    --check)
+      shift
+      while (($#)) && [[ $1 != -- ]]; do
+        check+=("$1"); shift
+      done
+      ((${#check[@]})) || die "empty check"
+      continue
+      ;;
+    --)
+      shift; break
+      ;;
+    *) die "use -- before program" ;;
+    esac
+    shift
+  done
+  [[ -n ${1:-} && $1 != -* ]] || die "missing program"
+  tasks=("$q"/t*)
+  printf -v id 't%08d' "$((${#tasks[@]} + 1))"
+  [[ ! -e $q/$id ]] || die "queue numbering conflict"
+  dir=$(mktemp -d "$q/.add.XXXXXXXX")
+  printf '%s\0' "$@" >"$dir/run"
+  if ((${#check[@]})); then printf '%s\0' "${check[@]}" >"$dir/check"; fi
+  echo "$retries" >"$dir/retries"
+  echo "$phase 0" >"$dir/state"
+  mv "$dir" "$q/$id"
+  event "$id" "$phase" 0
+  echo "$id"; exit
+  ;;
+approve | retry)
+  [[ ${1:-} =~ ^t[0-9]{8}$ && -d $q/$1 ]] || die "invalid ID"
+  t=$q/$1
+  read -r phase n <"$t/state"
+  case $cmd/$phase in
+  approve/pending) ;;
+  retry/failed | retry/interrupted) ((n <= $(<"$t/retries"))) || die "retry limit" ;;
+  *) die "invalid transition" ;;
+  esac
+  atomic "$t/state" "ready $n"
+  event "$t" ready "$n"; exit
+  ;;
+start | resume) ;;
+*) die "unknown command" ;;
+esac
+max=20
+timeout=300
+budget=900
+jobs=1
+while (($#)); do
+  [[ ${2:-} =~ ^[1-9][0-9]{0,4}$ ]] || die "invalid limit"
+  case $1 in
+  --max) max=$2 ;;
+  --timeout) timeout=$2 ;;
+  --budget) budget=$2 ;;
+  --jobs)
+    jobs=$2
+    ((jobs <= 4)) || die "too many jobs"
+    ;;
+  *) die "unknown option" ;;
+  esac
+  shift 2
+done
+if [[ $cmd == resume ]]; then rm -f "$q/control"; fi
+# Monitor mode gives each background job a separate process group.
+set -m
+launch() {
+  local task=$1 stage=$2 workspace=$3 arg
+  local args=()
+  while IFS= read -r -d '' arg; do args+=("$arg"); done <"$task/$stage"
+  [[ -n ${args[0]:-} && ${args[0]} != -* ]] || die "invalid program"
+  echo "$stage" >"$task/stage"
+  (
+    set +m
+    ulimit -c 0
+    ulimit -t "$timeout"
+    ulimit -f 65536
+    if [[ $stage == run && $jobs -gt 1 ]]; then
+      git -c core.hooksPath=/dev/null clone -q --no-local -- "$root" "$workspace" || exit 125
+    fi
+    cd "$workspace" || exit 125
+    exec "${args[@]}"
+  ) </dev/null >/dev/null 2>&1 &
+  echo $! >"$task/pid"
+}
+deadline=$((SECONDS + budget))
+count=0
+result=0
+tasks=("$q"/t*)
+index=0
+while :; do
+  while ((index < ${#tasks[@]} && count < max && SECONDS < deadline && ${#active[@]} < jobs)) && [[ ! -f $q/control ]]; do
+    t=${tasks[index]}
+    index=$((index + 1))
+    read -r phase n <"$t/state"
+    [[ $phase == ready ]] || continue
+    n=$((n + 1))
+    count=$((count + 1))
+    atomic "$t/state" "running $n"
+    event "$t" start "$n"
+    echo $((SECONDS + timeout)) >"$t/deadline"
+    workspace=$root
+    if ((jobs > 1)); then workspace=$t/copy-$n; fi
+    echo "$workspace" >"$t/workspace"
+    rm -f "$t/pid"
+    active+=("$t")
+    launch "$t" run "$workspace"
+  done
+  ((${#active[@]})) || break
+  sleep 0.1
+  pending=()
+  for t in ${active[@]+"${active[@]}"}; do
+    pid=$(<"$t/pid")
+    stage=$(<"$t/stage")
+    rc=0
+    if [[ -f $q/control && $(<"$q/control") == stop ]]; then
+      rc=130
+    elif ((SECONDS >= deadline || SECONDS >= $(<"$t/deadline"))); then
+      rc=124
+    elif kill -0 "$pid" 2>/dev/null; then
+      pending+=("$t"); continue
+    fi
+    terminate "$pid"
+    actual=0
+    wait "$pid" 2>/dev/null || actual=$?
+    if ((rc == 0)); then rc=$actual; else event "$t" exit "$actual"; fi
+    event "$t" "$stage" "$rc"
+    rm -f "$t/pid"
+    if [[ $rc == 0 && $stage == run && -f $t/check ]]; then
+      launch "$t" check "$(<"$t/workspace")"
+      pending+=("$t"); continue
+    fi
+    read -r phase n <"$t/state"
+    phase="done"
+    if ((rc)); then
+      phase=failed
+      result=1
+    fi
+    atomic "$t/state" "$phase $n"
+    event "$t" "$phase" "$n"
+  done
+  active=(${pending[@]+"${pending[@]}"})
+done
+exit "$result"

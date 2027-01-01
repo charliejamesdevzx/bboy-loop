@@ -1,0 +1,42 @@
+# BBOY Loop
+
+Run an approved list of local programs with a deadline, an optional second
+check and a durable record of outcomes. Bash and Git suffice.
+[Install and remove](docs/install.md).
+
+In a Git checkout with a README.md, try a read-only task.
+
+```sh
+loop init
+loop doctor
+id=$(loop add --retries 1 --check test -s README.md -- git status --short)
+loop inspect "$id"
+loop approve "$id"
+loop start --max 5 --timeout 60 --budget 180
+loop status
+loop history
+```
+
+The check runs only after a successful program. Without a check, exit zero
+is the criterion. Child output is discarded. History records status codes.
+Use `loop add --approve -- forge verify` to queue an immediate approval for
+a static check in a Forge-initialized checkout. Neither tool requires the other.
+
+## Control a run
+
+* Start runs in the foreground. From a second terminal, `loop pause` drains
+  active work and `loop stop` requests cancellation. Both persist.
+  Use `loop resume` with any desired limits to clear the request and start.
+* A failed or interrupted task needs `loop retry "$id"` before another
+  start, subject to the retry allowance set at add time (0–9, default 0).
+  Review partial effects first. A retry repeats the whole attempt.
+* Default limits are 20 attempts, 300 seconds per attempt and 900 seconds
+  overall. Positive whole numbers up to 99999 are accepted. Limits apply
+  per invocation. Stopped or leftover tasks never start automatically.
+* One worker uses the current checkout. `loop start --jobs 2` runs up to
+  two jobs in separate local clones of committed HEAD (maximum four).
+  Changes stay in the copies. Inspect the workspace file inside each task
+  directory. No merges or deletions occur automatically.
+
+Read [recovery and architecture](docs/architecture.md) and
+[security](SECURITY.md) before scheduling programs that write data.
