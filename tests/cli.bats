@@ -116,3 +116,16 @@ setup() {
   [ "$status" = 1 ]
   "$L" history | grep 'run 127'
 }
+@test "changed HEAD invalidates approval until inspected and approved again" {
+  id=$("$L" add --approve -- touch ran)
+  echo change >>file
+  git commit -qam change
+  run "$L" start
+  [ "$status" = 1 ]
+  [ ! -e ran ]
+  "$L" status | grep "pending 0"
+  "$L" history | grep "stale 0"
+  "$L" approve "$id"
+  "$L" start
+  [ -e ran ]
+}

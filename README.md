@@ -40,3 +40,5 @@ a static check in a Forge-initialized checkout. Neither tool requires the other.
 
 Read [recovery and architecture](docs/architecture.md) and
 [security](SECURITY.md) before scheduling programs that write data.
+
+Approval requires a committed baseline. If HEAD changes before dispatch, the task returns to pending. Review the new checkout and use `loop inspect "$id"` before approving again. Uncommitted edits are outside this guard.

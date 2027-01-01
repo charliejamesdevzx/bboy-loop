@@ -28,6 +28,7 @@ cd "$root"
 key=$(pwd -P | git hash-object --stdin)
 q=${HOME:?}/.bboy/loop/$key
 [[ $q != "$root/"* ]] || die "queue would be inside worktree"
+revision() { git rev-parse --verify "HEAD^{commit}" || die "commit a baseline before approval"; }
 atomic() {
   local temp
   temp=$(mktemp "$q/.write.XXXXXXXX")
@@ -158,6 +159,7 @@ add)
   printf '%s\0' "$@" >"$dir/run"
   if ((${#check[@]})); then printf '%s\0' "${check[@]}" >"$dir/check"; fi
   echo "$retries" >"$dir/retries"
+  if [[ $phase == ready ]]; then revision >"$dir/approved"; fi
   echo "$phase 0" >"$dir/state"
   mv "$dir" "$q/$id"
   event "$id" "$phase" 0
@@ -172,6 +174,8 @@ approve | retry)
   retry/failed | retry/interrupted) ((n <= $(<"$t/retries"))) || die "retry limit" ;;
   *) die "invalid transition" ;;
   esac
+  approved=$(revision)
+  atomic "$t/approved" "$approved"
   atomic "$t/state" "ready $n"
   event "$t" ready "$n"; exit
   ;;
@@ -214,6 +218,9 @@ launch() {
       git -c core.hooksPath=/dev/null clone -q --no-local -- "$root" "$workspace" || exit 125
     fi
     cd "$workspace" || exit 125
+    if [[ $stage == run ]]; then
+      [[ $(revision) == "$(<"$task/approved")" ]] || exit 125
+    fi
     exec "${args[@]}"
   ) </dev/null >/dev/null 2>&1 &
   echo $! >"$task/pid"
@@ -229,6 +236,14 @@ while :; do
     index=$((index + 1))
     read -r phase n <"$t/state"
     [[ $phase == ready ]] || continue
+    current=$(revision)
+    if [[ ! -f $t/approved || $(<"$t/approved") != "$current" ]]; then
+      atomic "$t/state" "pending $n"
+      event "$t" stale "$n"
+      echo "${t##*/} needs new approval" >&2
+      result=1
+      continue
+    fi
     n=$((n + 1))
     count=$((count + 1))
     atomic "$t/state" "running $n"
