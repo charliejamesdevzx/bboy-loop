@@ -5,7 +5,7 @@ print its path. Each sequential task ID has NUL-delimited program and check
 arguments. Bash arrays preserve boundaries without shell parsing. An explicit
 shell interpreter can still execute scripts. Only approve trusted programs.
 Keep HOME and PATH private and stable. Review pending work when replacing
-a checkout at an existing path. Approval follows the task, not a commit.
+a checkout at an existing path. Approval records HEAD at approval or retry time. A different commit at dispatch returns the task to pending without spending a retry. Dirty files, interpreter versions and environment can still change.
 
 A directory lock serializes writers. A runner walks one ordered snapshot.
 Atomic renames publish state. Pending becomes ready on approval. Before
