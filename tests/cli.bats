@@ -191,3 +191,46 @@ setup() {
   "$L" start
   "$L" status | grep 'done 1'
 }
+@test "revocation holds just one task until explicit approval" {
+  id=$("$L" add --approve --check test -f held -- touch held)
+  "$L" add --approve -- touch other
+  "$L" revoke "$id"
+  "$L" start
+  [ ! -e held ]
+  [ -e other ]
+  "$L" status | grep -F "$id pending 0"
+  "$L" history | grep -F "$id revoke 0"
+  "$L" inspect "$id" | grep -F 'check test -f held'
+  "$L" approve "$id"
+  "$L" start
+  [ -e held ]
+  "$L" status | grep -F "$id done 1"
+}
+@test "revocation cannot refresh the retry budget" {
+  id=$("$L" add --approve --retries 1 -- false)
+  run "$L" start
+  [ "$status" = 1 ]
+  "$L" retry "$id"
+  "$L" revoke "$id"
+  "$L" status | grep -F "$id pending 1"
+  "$L" approve "$id"
+  run "$L" start
+  [ "$status" = 1 ]
+  run "$L" retry "$id"
+  [ "$status" = 2 ]
+  "$L" status | grep -F "$id failed 2"
+}
+@test "revocation rejects malformed IDs, pending and completed tasks" {
+  id=$("$L" add -- true)
+  for value in ../state "$id" t99999999; do
+    run "$L" revoke "$value"
+    [ "$status" = 2 ]
+  done
+  "$L" approve "$id"
+  run "$L" revoke "$id" extra
+  [ "$status" = 2 ]
+  "$L" start
+  run "$L" revoke "$id"
+  [ "$status" = 2 ]
+  "$L" status | grep -F "$id done 1"
+}

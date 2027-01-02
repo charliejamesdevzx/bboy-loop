@@ -25,3 +25,10 @@ A fixture changed commits before the check and another changed commits inside
 the check in a clone. Both previously reported success. Recheck the approved
 revision at stage boundaries and keep the original result in history. A
 program with no acceptance command can still deliberately create a commit.
+
+## 0.2.0
+
+An operator could pause the whole queue but could not hold a single ready
+task. Revoke under the writer lock and persist pending before removing the
+approval record. Tests check selective dispatch, inspection, reapproval,
+invalid transitions and unchanged retry limits.

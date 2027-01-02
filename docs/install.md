@@ -19,8 +19,8 @@ download the named tarball and SHA256SUMS together into an empty directory.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-tar -xzf bboy-loop-v0.1.2.tar.gz
-cd bboy-loop-v0.1.2
+tar -xzf bboy-loop-v0.2.0.tar.gz
+cd bboy-loop-v0.2.0
 scripts/install.sh
 ```
 

@@ -42,3 +42,14 @@ Read [recovery and architecture](docs/architecture.md) and
 [security](SECURITY.md) before scheduling programs that write data.
 
 Approval requires a committed baseline. If HEAD changes before dispatch, the task returns to pending. Review the new checkout and use `loop inspect "$id"` before approving again. Uncommitted edits are outside this guard.
+
+## Withdraw approval
+
+Run `loop revoke "$id"` to put a ready task back into pending without
+deleting its command or resetting its retry count. Other tasks remain ready.
+Inspect the task and use `loop approve "$id"` when it should run again.
+
+A runner owns the queue lock until it exits. If a run is in progress, use
+`loop pause`, wait for active work to finish and check `loop status` before
+revoking a remaining ready task. Revocation cannot interrupt a running task
+or undo completed work.
