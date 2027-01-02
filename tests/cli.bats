@@ -234,3 +234,55 @@ setup() {
   [ "$status" = 2 ]
   "$L" status | grep -F "$id done 1"
 }
+@test "JSON status is readable while locked and never includes command arguments" {
+  run "$L" status --json
+  [ "$output" = '{"schema":1,"control":"none","locked":false,"tasks":[]}' ]
+  id=$("$L" add --retries 2 --approve --check test -f private -- echo 'secret "value"')
+  "$L" pause
+  mkdir "$Q/lock"
+  run "$L" status --json
+  [ "$status" = 0 ]
+  [ "$output" = '{"schema":1,"control":"pause","locked":true,"tasks":[{"id":"t00000001","state":"ready","attempts":0,"retry_limit":2,"has_check":true,"approval_current":true}]}' ]
+  rmdir "$Q/lock"
+  "$L" revoke "$id"
+  "$L" status --json | grep -F '"approval_current":null'
+}
+@test "JSON status shows stale approvals without consuming tasks" {
+  id=$("$L" add --approve -- touch unexpected)
+  "$L" add -- echo private
+  echo update >>file
+  git commit -qam update
+  before=$("$L" history)
+  run "$L" status --json
+  [ "$status" = 0 ]
+  grep -F '"approval_current":false},{"id":"t00000002","state":"pending"' <<<"$output"
+  [ "$before" = "$("$L" history)" ]
+  "$L" status | grep -F "$id ready 0"
+  [ ! -e unexpected ]
+}
+@test "JSON status reports failed attempts and persistent stops" {
+  "$L" add --approve -- false
+  run "$L" start
+  [ "$status" = 1 ]
+  "$L" stop
+  "$L" status --json | grep -F '"control":"stop"' | grep -F '"state":"failed","attempts":1' | grep -F '"approval_current":null'
+}
+@test "JSON status rejects malformed queue records without leaking them" {
+  "$L" add -- true
+  id=$("$L" add -- true)
+  printf 'ready 1\nsecret' >"$Q/$id/state"
+  run "$L" status --json
+  [ "$status" = 2 ]
+  [ "$output" = "loop: invalid task state" ]
+  run "$L" status --json extra
+  [ "$status" = 2 ]
+}
+@test "JSON status rejects tab separators and impossible attempt counts" {
+  id=$("$L" add -- true)
+  for value in $'ready\t0' 'failed 10' 'done 01'; do
+    printf '%s\n' "$value" >"$Q/$id/state"
+    run "$L" status --json
+    [ "$status" = 2 ]
+    [ "$output" = 'loop: invalid task state' ]
+  done
+}
