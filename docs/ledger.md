@@ -11,3 +11,10 @@ need guarded expansion. Hosted results are tracked in Actions.
 ### Pre-release review
 
 A regression fixture showed an approved program could run after switching revisions. Record HEAD at approval and retry, then compare at dispatch and in the worker. A stale approval consumes no attempt.
+
+## 0.1.1
+
+Reproduced two checkout selection failures using a redirected Git environment
+and a directory whose name ends in a newline. Preserve the complete Git path
+before validation and reject overrides before state access. Tests also check
+that a nested directory with spaces uses the parent checkout's state.

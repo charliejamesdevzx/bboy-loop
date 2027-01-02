@@ -129,3 +129,35 @@ setup() {
   "$L" start
   [ -e ran ]
 }
+@test "refuse inherited checkout overrides before writing state" {
+  mkdir "$BATS_TEST_TMPDIR/elsewhere"
+  cd "$BATS_TEST_TMPDIR/elsewhere"
+  run env GIT_DIR="$BATS_TEST_TMPDIR/project/.git" GIT_WORK_TREE="$BATS_TEST_TMPDIR/project" "$L" init
+  [ "$status" = 2 ]
+  [[ "$output" == *GIT_DIR* ]]
+}
+@test "reject a root ending in newline instead of using its sibling" {
+  odd="$BATS_TEST_TMPDIR/"$'project\n'
+  mkdir "$odd"
+  cd "$odd"
+  git init -q -b main
+  run "$L" init
+  [ "$status" = 2 ]
+  [[ "$output" == *path* ]]
+}
+@test "nested directories and spaces select the same checkout" {
+  parent=$("$L" init)
+  mkdir 'nested folder'
+  cd 'nested folder'
+  [ "$("$L" init)" = "$parent" ]
+}
+@test "a redirected runner cannot consume a different checkout's task" {
+  "$L" add --approve -- touch unexpected
+  original=$PWD
+  cd "$BATS_TEST_TMPDIR"
+  run env GIT_DIR="$original/.git" GIT_WORK_TREE="$original" "$L" start
+  [ ! -e "$original/unexpected" ]
+  [ "$status" = 2 ]
+  cd "$original"
+  "$L" status | grep 'ready 0'
+}

@@ -39,3 +39,11 @@ for external effects. Inspect the task before explicitly retrying it.
 The [Smallest Agent](https://github.com/obra/smallest-agent) experiment
 prompted a design question about what belongs outside a model loop.
 Here approval, scheduling and verification are original Shell code.
+
+## Checkout selection
+
+Run from the checkout or one of its subdirectories. If a Git hook or wrapper
+exports GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR or GIT_INDEX_FILE, the command
+stops with exit 2. Run it from a fresh terminal in the intended checkout.
+The root must contain no control characters. This keeps a trailing newline
+from selecting a similarly named sibling directory. Spaces are supported.
