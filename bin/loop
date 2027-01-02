@@ -11,10 +11,10 @@ cmd=${1:-help}
 case $cmd in
 help | -h | --help)
   cat <<'HELP'
-loop 0.1.2
+loop 0.2.0
   init | doctor | status | history | help
   add [--approve] [--retries 0..9] [--check PROGRAM ARG...] -- PROGRAM ARG...
-  inspect ID | approve ID | retry ID | pause | stop | recover --confirm
+  inspect ID | approve ID | revoke ID | retry ID | pause | stop | recover --confirm
   start | resume [--max N] [--timeout SEC] [--budget SEC] [--jobs 1..4]
 HELP
   exit
@@ -65,7 +65,7 @@ esac
 shopt -s nullglob
 case $cmd in
 inspect)
-  [[ ${1:-} =~ ^t[0-9]{8}$ && -d $q/$1 ]] || die "invalid ID"
+  [[ $# == 1 && ${1:-} =~ ^t[0-9]{8}$ && -d $q/$1 ]] || die "invalid ID"
   for stage in run check; do
     [[ -f $q/$1/$stage ]] || continue
     printf '%s' "$stage"
@@ -175,12 +175,19 @@ add)
   event "$id" "$phase" 0
   echo "$id"; exit
   ;;
-approve | retry)
-  [[ ${1:-} =~ ^t[0-9]{8}$ && -d $q/$1 ]] || die "invalid ID"
+approve | revoke | retry)
+  [[ $# == 1 && ${1:-} =~ ^t[0-9]{8}$ && -d $q/$1 ]] || die "invalid ID"
   t=$q/$1
   read -r phase n <"$t/state"
   case $cmd/$phase in
   approve/pending) ;;
+  revoke/ready)
+    # Publish the hold first so an interruption cannot leave a runnable task.
+    atomic "$t/state" "pending $n"
+    rm -f "$t/approved"
+    event "$t" revoke "$n"
+    exit 0
+    ;;
   retry/failed | retry/interrupted) ((n <= $(<"$t/retries"))) || die "retry limit" ;;
   *) die "invalid transition" ;;
   esac
