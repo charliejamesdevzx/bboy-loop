@@ -47,3 +47,17 @@ exports GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR or GIT_INDEX_FILE, the command
 stops with exit 2. Run it from a fresh terminal in the intended checkout.
 The root must contain no control characters. This keeps a trailing newline
 from selecting a similarly named sibling directory. Spaces are supported.
+
+## Revision changes during an attempt
+
+With `--check`, the worker checks HEAD before launching either stage. The
+supervisor compares HEAD again after each successful stage, in the actual
+task directory. A changed or missing commit at that point records
+`invalidated 1`, blocks any remaining check and fails the attempt. History
+keeps the child exit code. A mismatch caught at worker startup returns 125.
+Inspect partial effects before retrying. A retry repeats the whole program.
+
+Programs intended to commit or switch revisions can run without a check.
+Approve a separate verification task on the resulting revision. These checks
+compare commit IDs at stage boundaries. They do not cover uncommitted edits
+or temporary changes reversed within a stage.

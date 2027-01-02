@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+Block acceptance checks across Git revisions, including checks in parallel copies.
+
 ## 0.1.1
 
 Reject Git checkout overrides and ambiguous worktree paths before accessing local state.

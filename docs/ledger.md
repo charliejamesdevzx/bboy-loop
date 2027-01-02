@@ -18,3 +18,10 @@ Reproduced two checkout selection failures using a redirected Git environment
 and a directory whose name ends in a newline. Preserve the complete Git path
 before validation and reject overrides before state access. Tests also check
 that a nested directory with spaces uses the parent checkout's state.
+
+## 0.1.2
+
+A fixture changed commits before the check and another changed commits inside
+the check in a clone. Both previously reported success. Recheck the approved
+revision at stage boundaries and keep the original result in history. A
+program with no acceptance command can still deliberately create a commit.
