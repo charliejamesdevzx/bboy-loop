@@ -11,7 +11,7 @@ cmd=${1:-help}
 case $cmd in
 help | -h | --help)
   cat <<'HELP'
-loop 0.1.1
+loop 0.1.2
   init | doctor | status | history | help
   add [--approve] [--retries 0..9] [--check PROGRAM ARG...] -- PROGRAM ARG...
   inspect ID | approve ID | retry ID | pause | stop | recover --confirm
@@ -213,6 +213,11 @@ done
 if [[ $cmd == resume ]]; then rm -f "$q/control"; fi
 # Monitor mode gives each background job a separate process group.
 set -m
+approved_workspace() {
+  local head
+  head=$(git -C "$2" rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || return 1
+  [[ -f $1/approved && $head == "$(<"$1/approved")" ]]
+}
 launch() {
   local task=$1 stage=$2 workspace=$3 arg
   local args=()
@@ -228,9 +233,7 @@ launch() {
       git -c core.hooksPath=/dev/null clone -q --no-local -- "$root" "$workspace" || exit 125
     fi
     cd "$workspace" || exit 125
-    if [[ $stage == run ]]; then
-      [[ $(revision) == "$(<"$task/approved")" ]] || exit 125
-    fi
+    approved_workspace "$task" . || exit 125
     exec "${args[@]}"
   ) </dev/null >/dev/null 2>&1 &
   echo $! >"$task/pid"
@@ -286,6 +289,12 @@ while :; do
     if ((rc == 0)); then rc=$actual; else event "$t" exit "$actual"; fi
     event "$t" "$stage" "$rc"
     rm -f "$t/pid"
+    # Check the actual workspace, including an isolated parallel clone.
+    if [[ $rc == 0 && -f $t/check ]] && ! approved_workspace "$t" "$(<"$t/workspace")"; then
+      event "$t" invalidated 1
+      echo "${t##*/}: acceptance requires the approved commit. Inspect the workspace." >&2
+      rc=1
+    fi
     if [[ $rc == 0 && $stage == run && -f $t/check ]]; then
       launch "$t" check "$(<"$t/workspace")"
       pending+=("$t"); continue

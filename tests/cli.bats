@@ -161,3 +161,33 @@ setup() {
   cd "$original"
   "$L" status | grep 'ready 0'
 }
+@test "a program cannot dispatch an approved check against another commit" {
+  echo next >>file
+  git commit -qam next
+  "$L" add --approve --check touch checked -- git checkout -q --detach HEAD^
+  run "$L" start
+  [ ! -e checked ]
+  [ "$status" = 1 ]
+  "$L" history | grep 'run 0'
+  "$L" history | grep 'invalidated 1'
+  "$L" status | grep 'failed 1'
+}
+@test "a check that moves HEAD cannot pass even in a parallel copy" {
+  echo next >>file
+  git commit -qam next
+  before=$(git rev-parse HEAD)
+  "$L" add --approve --check git checkout -q --detach HEAD^ -- true
+  run "$L" start --jobs 2
+  [ "$status" = 1 ]
+  [ "$(git rev-parse HEAD)" = "$before" ]
+  "$L" history | grep 'check 0'
+  "$L" history | grep 'invalidated 1'
+  "$L" status | grep 'failed 1'
+}
+@test "a task without a check may intentionally move HEAD" {
+  echo next >>file
+  git commit -qam next
+  "$L" add --approve -- git checkout -q --detach HEAD^
+  "$L" start
+  "$L" status | grep 'done 1'
+}
