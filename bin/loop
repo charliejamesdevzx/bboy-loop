@@ -11,7 +11,7 @@ cmd=${1:-help}
 case $cmd in
 help | -h | --help)
   cat <<'HELP'
-loop 0.1.0
+loop 0.1.1
   init | doctor | status | history | help
   add [--approve] [--retries 0..9] [--check PROGRAM ARG...] -- PROGRAM ARG...
   inspect ID | approve ID | retry ID | pause | stop | recover --confirm
@@ -23,8 +23,18 @@ esac
 shift
 [[ -z ${LOOP_ACTIVE:-} ]] || die recursive
 export LOOP_ACTIVE=1
-root=$(git rev-parse --show-toplevel) || die "expected a Git worktree"
-cd "$root"
+# A hook or parent process can redirect Git to a different checkout or index.
+for var in GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE; do
+  [[ -z ${!var+x} ]] || die "unset $var before running loop"
+done
+# Keep the Git line terminator distinct from any newline in the path itself.
+root=$(git rev-parse --show-toplevel && printf .) || die "expected a Git worktree"
+root=${root%$'\n.'}
+[[ $root == /* && $root != *[[:cntrl:]]* ]] || die "unsupported worktree path"
+here=$(pwd -P && printf .)
+here=${here%$'\n.'}
+[[ $here == "$root" || $here == "$root/"* ]] || die "worktree path is outside the current checkout"
+cd -P "$root"
 key=$(pwd -P | git hash-object --stdin)
 q=${HOME:?}/.bboy/loop/$key
 [[ $q != "$root/"* ]] || die "queue would be inside worktree"
