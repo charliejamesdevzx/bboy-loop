@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-version=v0.2.0
+version=v0.3.0
 name=bboy-loop-$version
 [ -z "$(git status --porcelain)" ] || {
   echo 'Commit changes first' >&2; exit 1

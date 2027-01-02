@@ -11,8 +11,8 @@ cmd=${1:-help}
 case $cmd in
 help | -h | --help)
   cat <<'HELP'
-loop 0.2.0
-  init | doctor | status | history | help
+loop 0.3.0
+  init | doctor | status [--json] | history | help
   add [--approve] [--retries 0..9] [--check PROGRAM ARG...] -- PROGRAM ARG...
   inspect ID | approve ID | revoke ID | retry ID | pause | stop | recover --confirm
   start | resume [--max N] [--timeout SEC] [--budget SEC] [--jobs 1..4]
@@ -63,6 +63,40 @@ doctor)
 esac
 [[ -d $q ]] || die "run loop init"
 shopt -s nullglob
+# Build the report before printing so an invalid record cannot leave partial JSON.
+queue_json() {
+  local control=none locked=false head task id state phase n limit check current row
+  local rows=()
+  local pattern="^(pending|ready|running|done|failed|interrupted) ([0-9]|10)$"
+  if [[ -f $q/control ]]; then control=$(<"$q/control"); fi
+  case $control in none | pause | stop) ;; *) die "invalid queue control" ;; esac
+  if [[ -d $q/lock ]]; then locked=true; fi
+  head=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null || :)
+  for task in "$q"/t*; do
+    id=${task##*/}
+    [[ $id =~ ^t[0-9]{8}$ && -d $task && ! -L $task ]] || die "invalid task ID"
+    [[ -f $task/state && -f $task/retries ]] || die "missing task record"
+    state=$(<"$task/state")
+    limit=$(<"$task/retries")
+    [[ $limit =~ ^[0-9]$ ]] || die "invalid retry limit"
+    [[ $state =~ $pattern ]] || die "invalid task state"
+    phase=${state% *}
+    n=${state#* }
+    ((n <= limit + 1)) || die "invalid task state"
+    check=false
+    if [[ -f $task/check ]]; then check=true; fi
+    current=null
+    if [[ $phase == ready ]]; then
+      current=false
+      if [[ -n $head && -f $task/approved && $(<"$task/approved") == "$head" ]]; then current=true; fi
+    fi
+    printf -v row '{"id":"%s","state":"%s","attempts":%s,"retry_limit":%s,"has_check":%s,"approval_current":%s}' \
+      "$id" "$phase" "$n" "$limit" "$check" "$current"
+    rows+=("$row")
+  done
+  local IFS=,
+  printf '{"schema":1,"control":"%s","locked":%s,"tasks":[%s]}\n' "$control" "$locked" "${rows[*]-}"
+}
 case $cmd in
 inspect)
   [[ $# == 1 && ${1:-} =~ ^t[0-9]{8}$ && -d $q/$1 ]] || die "invalid ID"
@@ -82,6 +116,11 @@ history)
   if [[ -f $q/history ]]; then cat "$q/history"; fi; exit
   ;;
 status)
+  if (($#)); then
+    [[ $# == 1 && $1 == --json ]] || die "expected status [--json]"
+    queue_json
+    exit 0
+  fi
   if [[ -f $q/control ]]; then cat "$q/control"; fi
   for t in "$q"/t*; do printf '%s %s\n' "${t##*/}" "$(<"$t/state")"; done
   exit

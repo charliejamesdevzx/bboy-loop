@@ -53,3 +53,21 @@ A runner owns the queue lock until it exits. If a run is in progress, use
 `loop pause`, wait for active work to finish and check `loop status` before
 revoking a remaining ready task. Revocation cannot interrupt a running task
 or undo completed work.
+
+## Read the queue from automation
+
+`loop status --json` emits a schema 1 snapshot, including during a run.
+It omits program arguments, paths and child output. It never approves,
+retries or consumes work.
+
+```sh
+loop status --json
+# Optional jq example to list tasks needing attention
+loop status --json | jq -r '.tasks[] | select(.state == "failed" or .approval_current == false) | .id'
+```
+
+The control request is `none`, `pause` or `stop`. A lock can belong to an
+active writer or be stale. Each task has an ID, state, attempt count, retry
+limit and check flag. For ready tasks, `approval_current` compares the
+approved commit to HEAD. For all other states it is null. A running queue
+can change between reads. Dispatch always rechecks approval.

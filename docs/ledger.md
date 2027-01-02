@@ -32,3 +32,10 @@ An operator could pause the whole queue but could not hold a single ready
 task. Revoke under the writer lock and persist pending before removing the
 approval record. Tests check selective dispatch, inspection, reapproval,
 invalid transitions and unchanged retry limits.
+
+## 0.3.0
+
+Added a lock-free JSON queue snapshot. Only validated fields enter the
+report. Build and validate all rows before printing, so malformed records
+cannot expose command data or leave partial JSON. Tests cover stale
+approvals, held locks, empty and stopped queues and invalid state files.

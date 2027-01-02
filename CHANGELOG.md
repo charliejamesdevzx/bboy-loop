@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+Inspect task state, retries and stale approvals with `loop status --json`.
+
 ## 0.2.0
 
 Withdraw an individual queued approval with `loop revoke ID` while retaining the retry count.
